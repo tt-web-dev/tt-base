@@ -36,14 +36,14 @@ async function main() {
   } catch (e) {
     console.log('[qttr] history seed skipped:', e.message);
   }
-  let ok = 0, failed = 0, limited = false;
+  let ok = 0, failed = 0, limited = false, gated = false;
   const reasons = {};
   for (const pid of stale) {
     await sleep(paceMs);
     try {
       const r = await fetchQttr(pid);
       if (r && r.qttr != null) ok++;
-      else if (r && r.rateLimited) { limited = true; break; }
+      else if (r && (r.rateLimited || r.challenge)) { limited = !!r.rateLimited; gated = !!r.challenge; break; }
       else {
         failed++;
         const reason = (r && r.reason) || 'unknown';
@@ -53,7 +53,8 @@ async function main() {
   }
   const s = await db.stats().catch(() => ({}));
   const reasonStr = Object.entries(reasons).map(([k, v]) => `${k}: ${v}`).join(', ');
-  console.log(`[qttr] done. stored: ${ok}, failed: ${failed}${failed ? ` (${reasonStr})` : ''}${limited ? ' (rate-limited, stopped early)' : ''}. qttr rows: ${s.qttrRows ?? '?'}.`);
+  console.log(`[qttr] done. stored: ${ok}, failed: ${failed}${failed ? ` (${reasonStr})` : ''}${limited ? ' (rate-limited, stopped early)' : ''}${gated ? ' (verify-gate, stopped early - run from a non-datacenter IP)' : ''}. qttr rows: ${s.qttrRows ?? '?'}.`);
+  if (gated) process.exitCode = 1;
 }
 
 main().catch(e => { console.error('[qttr] fatal:', e.message); process.exit(1); });

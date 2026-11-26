@@ -6,7 +6,7 @@ Ideas:
 !features
 -admin login on settings page for more control
 -player search (->myTT API)
--MVP
+✅-MVP
 
 -Team view ("Leistung" tab, but with added scores of whole team)
 

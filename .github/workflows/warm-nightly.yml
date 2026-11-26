@@ -3,6 +3,8 @@
 # meetings younger than 2 days are re-fetched for myTT corrections.
 # On a 429 the script sleeps 60 min and resumes (up to --retries times),
 # then exits 0 — the next night resumes from the Supabase checkpoint.
+# myTT's Turnstile verify gate is not a 429-quota: it is detected, the team
+# list falls back to Supabase, and the run exits 1 if nothing was fetched.
 name: warm-nightly
 
 on:

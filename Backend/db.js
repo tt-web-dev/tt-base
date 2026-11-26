@@ -164,6 +164,20 @@ async function upsertTeam(t) {
   ));
 }
 
+// Stored team list for a season. Used by the nightly warm as a fallback when
+// myTT's /api/ttr/teams is behind the verify gate: group membership is stable
+// mid-season, so a last-known-good list still drives schedules + meetings.
+async function getTeams(season) {
+  const sb = getClient();
+  if (!sb) return [];
+  const { data, error } = await sb.from('teams')
+    .select('team_id,group_id,team_name,league_name,season,competition,updated_at')
+    .eq('season', String(season))
+    .order('group_id');
+  if (error || !data) return [];
+  return data;
+}
+
 async function upsertLeague(groupId, leagueName, season, competition, schedule, filter = 'gesamt') {
   const sb = getClient();
   if (!sb) return;
@@ -802,6 +816,7 @@ module.exports = {
   metaSet,
   upsertClub,
   upsertTeam,
+  getTeams,
   upsertLeague,
   updateLeagueSchedule,
   getLeague,

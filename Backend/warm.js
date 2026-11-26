@@ -1,7 +1,7 @@
 // Nightly warmer: fills the Supabase DB with a club's whole season (leagues + Pokal).
 // Runs on GitHub Actions at 01:00 UTC (= 03:00 CEST, fixed UTC+2) via
 // .github/workflows/warm-nightly.yml. Manual use:
-//   node warm.js [--club=22107] [--org=WTTV] [--season=26--27] [--rqph=120] [--retries=3] [--no-pokal]
+//   node warm.js [--club=22107] [--org=WTTV] [--season=26--27] [--rqph=120] [--retries=3] [--teams=live|db] [--no-pokal]
 //
 // Rate behavior (team decision): paced at --rqph (default 120, clamp 10-300;
 // measured myTT budget is one shared 360 req/30min pool, so 120/h keeps wide
@@ -12,6 +12,10 @@
 // exit 1 if nothing was stored at all. Auth failures abort exit 1
 // immediately (retrying a dead session is pointless). Every failure logs its
 // reason. Finished meetings are skipped forever.
+// myTT's Turnstile "verify" gate (302 -> /verify, 429 to non-JS clients) is
+// NOT a rate limit and is never retried: the club team list falls back to the
+// stored Supabase teams, the Q-TTR pass stops early, and a run where no
+// schedule could be fetched exits 1 instead of reporting a green zero.
 // Done meetings are re-fetched while younger than 2 days to catch myTT
 // corrections, then frozen. TTR is never bulk-fetched (lazy per player view).
 
@@ -27,7 +31,7 @@ const {
 } = require('./mytt-player');
 
 function args() {
-  const out = { club: '22107', org: 'WTTV', season: '26--27', rqph: 120, retries: 3, retryWaitMin: 60, pokal: true };
+  const out = { club: '22107', org: 'WTTV', season: '26--27', rqph: 120, retries: 3, retryWaitMin: 60, pokal: true, teams: 'live' };
   for (const a of process.argv.slice(2)) {
     const m = a.match(/^--([^=]+)(=(.*))?$/);
     if (!m) continue;
@@ -38,6 +42,7 @@ function args() {
     else if (k === 'rqph') out.rqph = Math.max(10, Math.min(300, parseInt(v, 10) || 120));
     else if (k === 'retries') out.retries = Math.max(0, Math.min(10, parseInt(v, 10) || 0));
     else if (k === 'retry-wait-min') out.retryWaitMin = Math.max(5, parseInt(v, 10) || 60);
+    else if (k === 'teams') out.teams = v === 'db' ? 'db' : 'live';
     else if (k === 'no-pokal') out.pokal = false;
   }
   return out;
@@ -106,29 +111,62 @@ async function main() {
   try {
     // 1) club teams (1 public request). guarded() already retried
     // rate-limits and transients; reaching here with unusable data means a
-    // fatal (auth) or structurally unexpected answer.
-    const tr = await guarded(() => myttFetchJson(
-      `https://www.mytischtennis.de/api/ttr/teams?clubNumber=${encodeURIComponent(opt.club)}&organization=${encodeURIComponent(opt.org)}`));
-    reqCount++;
-    if (!tr.ok || !tr.body || !Array.isArray(tr.body.data)) {
-      console.error(`[warm] club teams unavailable (${tr.reason || 'unexpected-shape'}), aborting with zero progress.`);
-      process.exit(1);
+    // fatal (auth), a verify gate, or a structurally unexpected answer.
+    let rows = null;
+    let teamsSource = 'live';
+    if (opt.teams === 'live') {
+      const tr = await guarded(() => myttFetchJson(
+        `https://www.mytischtennis.de/api/ttr/teams?clubNumber=${encodeURIComponent(opt.club)}&organization=${encodeURIComponent(opt.org)}`));
+      reqCount++;
+      if (tr.ok && tr.body && Array.isArray(tr.body.data)) {
+        rows = tr.body.data.filter(r =>
+          String(r.season) === target || (opt.pokal && String(r.season) === `P ${target}`));
+      } else {
+        console.log(`[warm] club teams unavailable (${tr.reason || 'unexpected-shape'})${tr.challenge ? ' - verify gate, not a rate limit' : ''}.`);
+      }
     }
-    const rows = tr.body.data.filter(r =>
-      String(r.season) === target || (opt.pokal && String(r.season) === `P ${target}`));
-    console.log(`[warm] ${rows.length} teams in scope (${rows.filter(r => String(r.season).startsWith('P')).length} Pokal)`);
+    if (!rows || rows.length === 0) {
+      // Fallback: last-known-good team list from Supabase. myTT's
+      // /api/ttr/teams sits behind the Turnstile gate for flagged IPs
+      // (GitHub runners), but group membership is stable mid-season.
+      const stored = await db.getTeams(target).catch(() => []);
+      if (!stored.length) {
+        console.error(`[warm] no live and no stored teams for ${target}, aborting with zero progress.`);
+        process.exit(1);
+      }
+      const newest = Math.max(...stored.map(t => Number(t.updated_at) || 0));
+      const ageDays = newest ? Math.floor((Date.now() - newest) / 86400000) : null;
+      console.log(`[warm] using ${stored.length} stored teams from Supabase${ageDays != null ? ` (last refreshed ${ageDays}d ago)` : ''}.`);
+      teamsSource = 'stored';
+      rows = stored
+        .filter(t => opt.pokal || t.competition !== 'pokal')
+        .map(t => ({
+          team_id: t.team_id,
+          group_id: t.group_id,
+          team_name: t.team_name || '',
+          league_name: t.league_name || '',
+          season: t.competition === 'pokal' ? `P ${target}` : target,
+          team_organisation_short: opt.org
+        }));
+      await db.metaSet(`warm-${opt.club}-${target}`, JSON.stringify({ degraded: 'verify-gate', teamsSource: 'stored', at: new Date().toISOString() }));
+    }
+    console.log(`[warm] ${rows.length} teams in scope (${rows.filter(r => String(r.season).startsWith('P')).length} Pokal, source=${teamsSource})`);
     progress.teamsTotal = rows.length;
     await db.upsertClub(opt.club, '', opt.org);
-    for (const r of rows) {
-      await db.upsertTeam({
-        team_id: String(r.team_id),
-        club_id: String(opt.club),
-        group_id: String(r.group_id),
-        team_name: r.team_name || '',
-        league_name: r.league_name || '',
-        season: target,
-        competition: String(r.season).startsWith('P') ? 'pokal' : 'league'
-      });
+    // Only a live answer may refresh the stored rows: re-stamping stored rows
+    // would fake a fresh updated_at and hide how stale the fallback is.
+    if (teamsSource === 'live') {
+      for (const r of rows) {
+        await db.upsertTeam({
+          team_id: String(r.team_id),
+          club_id: String(opt.club),
+          group_id: String(r.group_id),
+          team_name: r.team_name || '',
+          league_name: r.league_name || '',
+          season: target,
+          competition: String(r.season).startsWith('P') ? 'pokal' : 'league'
+        });
+      }
     }
 
     // 2) per team: schedule -> meetings -> done details + appearances
@@ -256,6 +294,12 @@ async function main() {
       }));
     }
 
+    // A run where every schedule was unavailable must not report success.
+    if (progress.teamsTotal > 0 && progress.teamsDone === 0) {
+      console.error('[warm] no team could be processed (all schedules unavailable) - see reasons above, exiting 1.');
+      process.exit(1);
+    }
+
     // Weekly MVP snapshots for touched league weeks (derived cache over the
     // just-written appearances). Zero myTT calls, best-effort: a failed
     // refresh only leaves the live fallback in place, never fails the warm.
@@ -280,8 +324,8 @@ async function main() {
         await sleep(3000);
         const r = await fetchQttr(pid);
         if (r && r.qttr != null && !r.fromCache) { reqCount++; qttrNew++; }
-        else if (r && r.rateLimited) {
-          console.log('[warm] qttr pass rate-limited - stopping pass, meetings already done.');
+        else if (r && (r.rateLimited || r.challenge)) {
+          console.log(`[warm] qttr pass ${r.challenge ? 'gated (verify challenge)' : 'rate-limited'} - stopping pass, meetings already done.`);
           break;
         }
       }

@@ -190,6 +190,17 @@ function followedRedirectInfo(res) {
   return { redirected: !!(res && res.redirected), finalPath: null, shape: null };
 }
 
+// myTT's bot gate: challenged requests land on /verify (Turnstile). That page
+// answers 429 to non-JS clients, so it must never be mistaken for a rate limit:
+// waiting cannot clear a challenge, only a browser can.
+const CHALLENGE_RE = /captcha|challenge|turnstile|verifizierung/i;
+function isVerifyGate(finalPath) {
+  return /^\/verify(?:\/|$)/.test(String(finalPath || ''));
+}
+function isChallengePage(text) {
+  return CHALLENGE_RE.test(String(text || '').slice(0, 8000));
+}
+
 // Body shape for diagnostics (no user data, no secret values).
 function bodyShape(body, text) {
   if (body && typeof body === 'object') {
@@ -201,7 +212,7 @@ function bodyShape(body, text) {
   }
   if (!text) return 'empty';
   if (/^\s*</.test(text)) {
-    return /captcha|challenge|turnstile/i.test(text.slice(0, 2000)) ? 'html-challenge-ish' : 'html';
+    return CHALLENGE_RE.test(text.slice(0, 2000)) ? 'html-challenge-ish' : 'html';
   }
   return 'non-json';
 }
@@ -250,6 +261,7 @@ function updateCookieFromResponse(res) {
 // myttFetchJson failure return so callers (warm, status) can name the cause.
 function fetchFailureReason(r) {
   if (!r) return 'no-result';
+  if (r.challenge) return 'verify-gate';
   if (r.rateLimited) return 'rate-limited';
   if (r.authError) return 'auth-error';
   if (r.networkError) return `network-error:${(r.message || '').slice(0, 80)}`;
@@ -264,6 +276,7 @@ function fetchFailureReason(r) {
 function isTransientFailure(r) {
   if (!r || r.ok) return false;
   if (r.authError) return false;
+  if (r.challenge) return false; // a gate never clears by waiting
   if (r.rateLimited || r.networkError || r.empty || r.badJson) return true;
   return Number(r.status) >= 500;
 }
@@ -289,11 +302,23 @@ async function myttFetchJson(url, { auth = false, timeoutMs = 20000 } = {}) {
   updateCookieFromResponse(res);
   const redir = followedRedirectInfo(res);
   const redirSuffix = redir.redirected && redir.finalPath ? ` -> ${redir.finalPath}` : '';
+  // Followed redirects to the Turnstile gate: treat as a challenge, never as
+  // a rate limit (see CHALLENGE_RE above).
+  if (isVerifyGate(redir.finalPath)) {
+    console.log(`[mytt] fetch verify-gate (status=${res.status}): ${url}${redirSuffix}`);
+    return { ok: false, challenge: true, shape: 'verify-gate', reason: 'verify-gate', status: res.status, redirected: redir.redirected, finalPath: redir.finalPath };
+  }
   if (res.status === 204) {
     console.log(`[mytt] fetch 204 empty: ${url}`);
     return { ok: false, empty: true, shape: 'empty-204', reason: 'empty-204', status: 204 };
   }
   if (res.status === 429) {
+    // A direct 429 can still be the gate page (no redirect to /verify seen).
+    const gateText = await res.text().catch(() => '');
+    if (isChallengePage(gateText)) {
+      console.log(`[mytt] fetch 429 verify-gate: ${url}${redirSuffix}`);
+      return { ok: false, challenge: true, shape: 'verify-gate', reason: 'verify-gate', status: 429, redirected: redir.redirected, finalPath: redir.finalPath };
+    }
     console.log(`[mytt] fetch 429 rate-limited: ${url}`);
     return { ok: false, rateLimited: true, shape: 'rate-limited', reason: 'rate-limited', status: 429, redirected: redir.redirected, finalPath: redir.finalPath };
   }
@@ -305,6 +330,10 @@ async function myttFetchJson(url, { auth = false, timeoutMs = 20000 } = {}) {
   let body = null;
   try { body = JSON.parse(text); } catch {
     const shape = redir.shape || bodyShape(null, text);
+    if (shape === 'html-challenge-ish') {
+      console.log(`[mytt] fetch challenge page status=${res.status}: ${url}${redirSuffix}`);
+      return { ok: false, challenge: true, shape: 'verify-gate', reason: 'verify-gate', status: res.status, redirected: redir.redirected, finalPath: redir.finalPath };
+    }
     console.log(`[mytt] fetch non-JSON body status=${res.status} shape=${shape}: ${url}${redirSuffix}`);
     return { ok: false, badJson: true, shape, reason: `bad-json(status=${res.status})`, status: res.status, redirected: redir.redirected, finalPath: redir.finalPath };
   }
@@ -475,7 +504,7 @@ async function fetchMeetingRaw(meetingId, { forceLive = false } = {}) {
   const r = await myttFetchJson(`https://www.mytischtennis.de/api/meeting/${meetingId}/live`);
   if (!r.ok || !r.body || !r.body.data) {
     const reason = r.reason || fetchFailureReason(r);
-    return { data: null, rateLimited: !!r.rateLimited, reason, transient: isTransientFailure(r), fatal: !!r.authError };
+    return { data: null, rateLimited: !!r.rateLimited, challenge: !!r.challenge, reason, transient: isTransientFailure(r), fatal: !!r.authError };
   }
   writeCache(key, r.body.data);
   return { data: r.body.data, fromCache: false };
@@ -513,7 +542,7 @@ async function fetchLeagueGames(team, { forceLive = false } = {}) {
   const r = await myttFetchJson(url);
   if (!r.ok || !r.body || !r.body.data) {
     const reason = r.reason || fetchFailureReason(r);
-    return { games: null, rateLimited: !!r.rateLimited, reason, transient: isTransientFailure(r), fatal: !!r.authError };
+    return { games: null, rateLimited: !!r.rateLimited, challenge: !!r.challenge, reason, transient: isTransientFailure(r), fatal: !!r.authError };
   }
   const games = normalizeLeagueMeetings(r.body.data.meetings || [], r.body.data.head_infos || {});
   const leagueName = (r.body.data.head_infos || {}).league_name || '';
@@ -747,10 +776,11 @@ async function fetchQttr(nuid) {
     // throttling, or transport failures. No secrets or bodies in reasons.
     let reason;
     if (r.rateLimited) reason = 'rate-limited';
+    else if (r.challenge) reason = 'verify-gate';
     else if (r.ok && r.body && r.body.player && r.body.player.qttr == null) reason = 'no-qttr-published';
     else if (r.body && r.body.error) reason = `backend-error:${String(r.body.error).slice(0, 60)}`;
     else reason = r.reason || 'fetch-failed';
-    return { qttr: null, rateLimited: !!r.rateLimited, reason };
+    return { qttr: null, rateLimited: !!r.rateLimited, challenge: !!r.challenge, reason };
   }
   writeCache(key, { qttr });
   if (db.available()) {
@@ -858,6 +888,12 @@ async function fillQttrsBackground(personIds) {
       try {
         const r = await fetchQttr(pid);
         if (r && r.qttr != null) filled++;
+        // A gate won't clear for the next player either: stop instead of
+        // firing one challenged request per missing person.
+        if (r && r.challenge) {
+          console.log(`[mytt] qttr background fill gated after ${filled}/${missing.length} - stopping.`);
+          break;
+        }
       } catch { /* ignore single-player failures */ }
     }
     if (missing.length) console.log(`[mytt] qttr background fill: ${filled}/${missing.length} stored.`);
