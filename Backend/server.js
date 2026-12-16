@@ -1159,7 +1159,8 @@ app.get('/mvp/highscore', async (req, res) => {
     const byTotal = [...players].sort((a, b) =>
       b.total - a.total || a.losses - b.losses || b.wins - a.wins
       || String(a.pid).localeCompare(String(b.pid)));
-    const byAvg = [...players].sort((a, b) =>
+    // Durchschnitt requires at least 2 games in the season to count.
+    const byAvg = players.filter(p => p.games >= 2).sort((a, b) =>
       b.avg - a.avg || b.games - a.games || a.losses - b.losses
       || String(a.pid).localeCompare(String(b.pid)));
     const aggMeetings = [
