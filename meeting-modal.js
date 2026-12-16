@@ -1,5 +1,6 @@
 import { openPlayerView } from './player-view.js'
 import { noteFullResult } from './matchstate.js'
+import { formatBerlinTime } from './time.js'
 
 export function meetingModal(meetingInfo) {
     // Scheduled (not yet played) meetings render a fixture card instead of scores.
@@ -26,6 +27,12 @@ export function meetingModal(meetingInfo) {
     const awayCoachElement = meetingElement.querySelector('[data="meeting-modal-coach-away"]')
     const homeScoresElement = meetingElement.querySelector('[data="meeting-modal-scores-home"]')
     const awayScoresElement = meetingElement.querySelector('[data="meeting-modal-scores-away"]')
+    const fmtPlayerScore = (p) => {
+        const v = p.score ?? p.displayScore
+        const n = Number(v)
+        if (!Number.isFinite(n)) return v == null ? '' : String(v)
+        return Math.round(n).toLocaleString('de-DE', { maximumFractionDigits: 0 })
+    }
 
 
     //---
@@ -51,7 +58,7 @@ export function meetingModal(meetingInfo) {
 
         firstnameElement.textContent = p.firstName
         lastnameElement.textContent = p.lastName
-        pscoreElement.textContent = p.score
+        pscoreElement.textContent = fmtPlayerScore(p)
         if (p.personId) {
             wrapperElement.classList.add('as-button')
             wrapperElement.dataset.personId = p.personId
@@ -92,7 +99,7 @@ export function meetingModal(meetingInfo) {
 
         firstnameElement.textContent = p.firstName
         lastnameElement.textContent = p.lastName
-        pscoreElement.textContent = p.score
+        pscoreElement.textContent = fmtPlayerScore(p)
         if (p.personId) {
             wrapperElement.classList.add('as-button')
             wrapperElement.dataset.personId = p.personId
@@ -189,25 +196,13 @@ function formatDay(datestring) {
 }
 
 // 'YYYY-MM-DDTHH:mm' -> 'HH:MM' ('' when no time known)
-// myTT API times are UTC wall time, venue time is +2h - same shift as completed matches.
+// myTT API times are UTC; format in Europe/Berlin local time (CET/CEST).
 function formatTime(datestring) {
-    const d = shiftApiTime2h(datestring)
-    if (!d) return ''
-    return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
-}
-
-//myTT API times are UTC wall time, venue time is +2h - shift literally,
-//independent of the viewer's browser timezone (incl. day rollover).
-function shiftApiTime2h(datestring) {
-    const m = String(datestring || '').match(/(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/)
-    if (!m) return null
-    return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) + 2 * 3600 * 1000)
+    return formatBerlinTime(datestring)
 }
 
 function formatDate(datestring) {
-    const d = shiftApiTime2h(datestring)
-    if (!d) return String(datestring).slice(11, 16)
-    return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
+    return formatBerlinTime(datestring) || String(datestring).slice(11, 16)
 }
 
 //player click (meeting modal -> player view), works on all pages using this module

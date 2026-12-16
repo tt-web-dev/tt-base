@@ -1,6 +1,7 @@
 import { meetingModal } from './meeting-modal.js'
 import { getKnownDone, isFixtureDay, noteFullResult } from './matchstate.js'
 import { spinnerEl, showMeetingLoading } from './loading.js'
+import { formatBerlinTime } from './time.js'
 
 const API = (typeof window !== 'undefined' && window.TT_API_BASE) || '';
 const STORAGE_KEY = 'liga-groupId'
@@ -434,11 +435,8 @@ function attachLogoFallback(img) {
 
 function timeOf(isoString) {
     if (!isoString || isoString.length < 16) return '--:--'
-    //myTT API times are UTC wall time, venue time is +2h (see meeting-modal.js)
-    const m = String(isoString).match(/(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/)
-    if (!m) return isoString.slice(11, 16)
-    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) + 2 * 3600 * 1000)
-    return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
+    // myTT API times are UTC; format in Europe/Berlin local time (CET/CEST).
+    return formatBerlinTime(isoString) || isoString.slice(11, 16)
 }
 
 function jumpToNearest() {

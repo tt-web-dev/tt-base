@@ -72,7 +72,15 @@ function renderRow(player) {
     // async fill points (shimmer until resolved)
     fetchPoints(player.personId, player.clubId, player.season).then(val => {
         const el = btn.querySelector('[data-points]');
-        if (el) el.textContent = (val == null ? '—' : String(val));
+        if (el) {
+            if (val == null) el.textContent = '—';
+            else {
+                const n = Number(val);
+                el.textContent = Number.isFinite(n)
+                    ? Math.round(n).toLocaleString('de-DE', { maximumFractionDigits: 0 })
+                    : String(val);
+            }
+        }
         btn.classList.remove('is-loading');
     });
 

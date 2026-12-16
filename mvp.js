@@ -92,6 +92,12 @@ function scoreClass(score) {
     return 'five';
 }
 
+function fmtScore(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return value == null ? '' : String(value);
+    return Math.round(n).toLocaleString('de-DE', { maximumFractionDigits: 0 });
+}
+
 function logoImg(clubId) {
     const img = document.createElement('img');
     img.src = `./logos/${clubId || 'x'}.png`;
@@ -155,7 +161,7 @@ function playerCard(winner, withLogo, display, tier, caption) {
     }
     const score = document.createElement('span');
     score.className = tier ? `mvp-score ${tier}` : 'mvp-score';
-    score.textContent = display ?? winner.playerScore;
+    score.textContent = display ?? fmtScore(winner.playerScore);
     btn.append(names, score);
     btn.title = `${winner.firstName} ${winner.lastName} — Spieler öffnen`;
     btn.addEventListener('click', () => openPlayerView(winner.personId, {
@@ -258,7 +264,7 @@ async function loadMain() {
         el.replaceChildren();
         paintWeekLabel(data);
         if (data.winner) {
-            el.appendChild(playerCard(data.winner, true, data.winner.playerScore, scoreClass(data.winner.playerScore)));
+            el.appendChild(playerCard(data.winner, true, fmtScore(data.winner.playerScore), scoreClass(data.winner.playerScore)));
         } else {
             el.appendChild(statusEl('Keine Spiele in dieser Woche'));
         }
@@ -423,7 +429,7 @@ async function loadAdv() {
         el.replaceChildren();
         paintAdvWeekLabel(data);
         if (data.winner) {
-            el.appendChild(playerCard(data.winner, false, data.winner.playerScore, scoreClass(data.winner.playerScore)));
+            el.appendChild(playerCard(data.winner, false, fmtScore(data.winner.playerScore), scoreClass(data.winner.playerScore)));
         } else {
             el.appendChild(statusEl('Keine Spiele in dieser Woche'));
         }
@@ -602,19 +608,19 @@ async function loadHighscore() {
         el.appendChild(subBlock(
             subTitle('MVP', null),
             data.mvp
-                ? playerCard(data.mvp, true, data.mvp.playerScore, scoreClass(data.mvp.playerScore))
+                ? playerCard(data.mvp, true, fmtScore(data.mvp.playerScore), scoreClass(data.mvp.playerScore))
                 : empty.cloneNode(true)
         ));
         el.appendChild(subBlock(
             subTitle('Gesamtpunkte', 'fa-solid fa-chart-simple'),
             data.total
-                ? playerCard(data.total, true, data.total.total, '', gamesCaption(data.total.games))
+                ? playerCard(data.total, true, fmtScore(data.total.total), '', gamesCaption(data.total.games))
                 : empty.cloneNode(true)
         ));
         el.appendChild(subBlock(
             subTitle('Durchschnitt', 'avg'),
             data.average
-                ? playerCard(data.average, true, `⌀ ${data.average.avg}`, scoreClass(data.average.avg), gamesCaption(data.average.games))
+                ? playerCard(data.average, true, `⌀ ${fmtScore(data.average.avg)}`, scoreClass(data.average.avg), gamesCaption(data.average.games))
                 : empty.cloneNode(true)
         ));
     } catch (e) {

@@ -1,4 +1,14 @@
 let Punkte = []
+let PokalPunkte = []
+
+function showPokalP() {
+    document.querySelectorAll('[data-pokal-index]').forEach(el => {
+        const i = Number(el.dataset.pokalIndex);
+        const v = PokalPunkte[i];
+        if (v === undefined) return;
+        el.textContent = `${el.dataset.pokalPrefix || ''}${v}${el.dataset.pokalSuffix || ''}`;
+    });
+}
 
 function showP() {
     //Grundsätze:
@@ -51,6 +61,21 @@ document.addEventListener("DOMContentLoaded", function(event){
     .then(data => {
         Punkte = data
         showP()
+    })
+    .catch(error => {
+        console.log(error)
+    })
+
+    fetch(`${API}/pokal-punkte`)
+    .then(response => {
+        if (!response.ok) {
+            throw new Error(`Server Error: ${response.status} ${response.statusText}`)
+        }
+        return response.json()
+    })
+    .then(data => {
+        PokalPunkte = data
+        showPokalP()
     })
     .catch(error => {
         console.log(error)

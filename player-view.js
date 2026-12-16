@@ -3,6 +3,7 @@
 // fallback single league (GET /player/:nuid/full?groupId=).
 import { isScouted, toggleScouted } from './scouted.js';
 import { playerSkeletonEl, spinnerEl } from './loading.js';
+import { berlinDate } from './time.js';
 
 const API = (typeof window !== 'undefined' && window.TT_API_BASE) || '';
 let currentTab = 'uebersicht';
@@ -203,6 +204,17 @@ function isPokalMatch(m) {
     return String(m?.competition || '').toLowerCase() === 'pokal';
 }
 
+//Player-view display: always show whole rounded points (league + Pokal).
+function fmtScoreNumeric(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return String(value ?? '');
+    return Math.round(n).toLocaleString('de-DE', { maximumFractionDigits: 0 });
+}
+
+function fmtMatchScore(m) {
+    return fmtScoreNumeric(m?.playerScore ?? 0);
+}
+
 //Filter-Key: Pokal wird zu genau einer "POKAL"-Pille zusammengefasst,
 //alle anderen Spiele behalten ihren Liga-Namen als Key (1 Gruppe = 1 Team).
 function filterKey(m) {
@@ -239,9 +251,10 @@ function labelForMatch(m) {
 //Aggregate über eine (ggf. gefilterte) Matchliste
 function aggregate(matches) {
     const total = matches.reduce((s, m) => s + (m.playerScore || 0), 0);
+    const avgRaw = matches.length ? total / matches.length : 0;
     return {
         total,
-        avg: matches.length ? Math.round(total / matches.length) : 0,
+        avg: matches.length ? Math.round(avgRaw) : 0,
         siege: matches.reduce((s, m) => s + (m.wins || 0), 0),
         niederlagen: matches.reduce((s, m) => s + (m.losses || 0), 0)
     };
@@ -265,14 +278,8 @@ function barHeight(score, maxPos) {
 
 function fmtDate(iso) {
     if (!iso) return '';
-    const m = String(iso).match(/(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
-    let d;
-    if (m) {
-        const shifted = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) + 2 * 3600 * 1000);
-        d = new Date(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate());
-    } else {
-        d = new Date(iso);
-    }
+    // myTT API times are UTC; the Berlin calendar date handles CET/CEST.
+    const d = berlinDate(iso) || new Date(iso);
     if (isNaN(d)) return String(iso).slice(0, 10);
     return d.toLocaleDateString('de-DE', { day: '2-digit', month: 'short' }).toUpperCase();
 }
@@ -474,7 +481,7 @@ function render() {
         for (const m of last5) {
             const s = document.createElement('span');
             s.className = scoreClass(m.playerScore);
-            s.title = `${fmtDate(m.date)}: ${m.playerScore}`;
+            s.title = `${fmtDate(m.date)}: ${fmtMatchScore(m)}`;
             form.appendChild(s);
         }
         scroll.appendChild(form);
@@ -627,7 +634,7 @@ function renderUebersichtContent(matches, agg) {
     const top = document.createElement('div');
     top.className = 'player-cards';
     const cLeft = document.createElement('div'); cLeft.className = 'player-card';
-    cLeft.innerHTML = `<div class="v">${agg.total.toLocaleString('de-DE')}</div><div class="l">Punkte</div><div class="v" style="margin-top:0.6em">${agg.avg}</div><div class="l">Ø Punkte</div>`;
+    cLeft.innerHTML = `<div class="v">${fmtScoreNumeric(agg.total)}</div><div class="l">Punkte</div><div class="v" style="margin-top:0.6em">${fmtScoreNumeric(agg.avg)}</div><div class="l">Ø Punkte</div>`;
     const cRight = document.createElement('div'); cRight.className = 'player-card';
     const lastDelta = profile?.lastGame?.delta;
     let ttrTop = '';
@@ -681,7 +688,7 @@ function renderUebersichtContent(matches, agg) {
         center.appendChild(logoImg(m.clubId));
         const sc = document.createElement('span'); sc.className = 'lm-score'; sc.textContent = `${m.teamHome ?? '–'}:${m.teamAway ?? '–'}`; sc.title = `${m.teamName} vs ${m.opponentName}`;
         center.append(sc, logoImg(m.opponentClubId));
-        const ps = document.createElement('span'); ps.className = `lm-pscore ${scoreClass(m.playerScore)}`; ps.textContent = m.playerScore;
+        const ps = document.createElement('span'); ps.className = `lm-pscore ${scoreClass(m.playerScore)}`; ps.textContent = fmtMatchScore(m);
         row.append(date, center, ps);
         if (m.meetingId) row.addEventListener('click', () => openMeetingById(m.meetingId, { fromPlayer: true }));
         lm.appendChild(row);
@@ -714,7 +721,7 @@ function renderLeistungContent(matches, agg) {
         const fill = document.createElement('div'); const h = barHeight(m.playerScore, maxPos);
         fill.className = `leistung-fill ${scoreClass(m.playerScore)}`; fill.style.height = '0%'; fill.dataset.h = String(h);
         track.appendChild(fill);
-        const val = document.createElement('span'); val.className = `lc-score ${scoreClass(m.playerScore)}`; val.textContent = m.playerScore;
+        const val = document.createElement('span'); val.className = `lc-score ${scoreClass(m.playerScore)}`; val.textContent = fmtMatchScore(m);
         const sub = document.createElement('span'); sub.className = 'lc-sub'; sub.textContent = labelForMatch(m); sub.title = isPokalMatch(m) ? 'Pokal' : (m.league || '');
         col.append(top, logos, res, track, val, sub);
         if (m.meetingId) col.addEventListener('click', () => openMeetingById(m.meetingId, { fromPlayer: true }));
@@ -725,7 +732,7 @@ function renderLeistungContent(matches, agg) {
     const cards = document.createElement('div'); cards.className = 'player-cards';
     const mk = (v, label) => { const e = document.createElement('div'); e.className = 'player-card'; e.innerHTML = `<div class="v">${v}</div><div class="l">${label}</div>`; return e; };
     // reference bottom shows 3 stats; we keep the 2 we have (Ø + Gesamt) — layout stays 2-col
-    cards.append(mk(agg.avg, 'Ø Punkte'), mk(agg.total, 'Gesamtpunkte'));
+    cards.append(mk(fmtScoreNumeric(agg.avg), 'Ø Punkte'), mk(fmtScoreNumeric(agg.total), 'Gesamtpunkte'));
     frag.appendChild(cards);
     return frag;
 }

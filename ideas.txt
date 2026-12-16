@@ -1,9 +1,13 @@
 Ideas:
 
 !fixes
+-pokal teams logos
 -implement logo into site (loading icon?)
+-avg-mvp has to have at least 2 matches
+-add 11-3 to dominance bonus? (don't forget to change also in Punktetabelle)
 
 !features
+-if pokal is running, have a section somewhere, where pokal is shown in a nice tree branch view
 -admin login on settings page for more control
 -player search (->myTT API)
 ✅-MVP
