@@ -32,6 +32,14 @@ const TTR_CACHE_MS = 12 * 60 * 60 * 1000;
 const LEAGUE_CACHE_MS = 60 * 60 * 1000;
 const PLAYER_CACHE_MS = 30 * 60 * 1000;
 
+// Auth-based TTR profile (myTT session cookie) is off by default: the session
+// is dead and the player modal shows public Q-TTR instead. Set
+// MYTT_AUTH_PROFILE=1 in Backend/.env (or the host env) to re-enable it and
+// the background session refresh without touching code.
+function authProfileEnabled() {
+  return process.env.MYTT_AUTH_PROFILE === '1';
+}
+
 // ---------- .env handling (no extra dependency) ----------
 function loadEnvFile() {
   try {
@@ -1019,15 +1027,17 @@ async function fillMissingCareer(nuid, clubId, season, getTeams) {
 
 // ---------- routes ----------
 function registerPlayerRoutes(app, getTeams) {
-  ensureAutoRefresh();
-  // Shared session first (Supabase newest-wins), then refresh on top, so a
-  // redeployed/restarted server resumes rotations instead of a stale file copy.
-  syncSessionWithDb().catch(() => {}).finally(() => {
-    // fire-and-forget refresh on startup so an expired access token heals itself
-    if (cookieJar) refreshMyttCookie().catch(() => {}).then(ok => {
-      if (ok !== undefined) console.log(`[mytt] startup cookie refresh: ${ok ? 'ok' : 'failed'}`);
+  if (authProfileEnabled()) {
+    ensureAutoRefresh();
+    // Shared session first (Supabase newest-wins), then refresh on top, so a
+    // redeployed/restarted server resumes rotations instead of a stale file copy.
+    syncSessionWithDb().catch(() => {}).finally(() => {
+      // fire-and-forget refresh on startup so an expired access token heals itself
+      if (cookieJar) refreshMyttCookie().catch(() => {}).then(ok => {
+        if (ok !== undefined) console.log(`[mytt] startup cookie refresh: ${ok ? 'ok' : 'failed'}`);
+      });
     });
-  });
+  }
 
   app.get('/player/:nuid/profile', async (req, res) => {
     const nuid = String(req.params.nuid || '');
@@ -1076,7 +1086,9 @@ function registerPlayerRoutes(app, getTeams) {
     const clubId = String(req.query.clubId || '');
     try {
       const [profile, stored, qttr] = await Promise.all([
-        getPlayerProfile(nuid).catch(() => ({ ok: false, reason: 'profile-error' })),
+        authProfileEnabled()
+          ? getPlayerProfile(nuid).catch(() => ({ ok: false, reason: 'profile-error' }))
+          : Promise.resolve({ ok: false, reason: 'auth-disabled' }),
         db.attachTeamScores(await db.getCareer(nuid, season, includePokal)).catch(() => null),
         fetchQttr(nuid).catch(() => ({ qttr: null }))
       ]);
@@ -1124,7 +1136,9 @@ function registerPlayerRoutes(app, getTeams) {
     if (!team) return res.status(404).send({ error: `No league with groupId ${groupId} in teams[].` });
     try {
       const [profile, season, qttr] = await Promise.all([
-        getPlayerProfile(nuid).catch(() => ({ ok: false, reason: 'profile-error' })),
+        authProfileEnabled()
+          ? getPlayerProfile(nuid).catch(() => ({ ok: false, reason: 'profile-error' }))
+          : Promise.resolve({ ok: false, reason: 'auth-disabled' }),
         getPlayerSeason(nuid, team),
         fetchQttr(nuid).catch(() => ({ qttr: null }))
       ]);
@@ -1171,7 +1185,7 @@ function registerPlayerRoutes(app, getTeams) {
     const c = cleanCookie(req.body && req.body.cookie);
     if (!c || c.length < 50) return res.status(400).send({ error: 'Invalid cookie.' });
     setCookieJar(c);
-    ensureAutoRefresh();
+    if (authProfileEnabled()) ensureAutoRefresh();
     const ok = await refreshMyttCookie();
     res.send({ success: true, probeOk: !!ok });
   });
