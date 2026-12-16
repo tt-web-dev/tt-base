@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { getScore, pickRating } = require('./scoring');
+const { computePokalTie, isPokalMeeting } = require('./scoring-pokal');
 const db = require('./db');
 
 const BACKEND_DIR = __dirname;
@@ -591,11 +592,46 @@ function countGames(match, personId, side) {
   return { wins, losses, singleWins, singleLosses, doubleWins, doubleLosses };
 }
 
-function computePlayerMeeting(data, personId) {
-  const part = findParticipation(data.match || [], personId);
+function competitionOfTeam(team) {
+  if (!team) return 'league';
+  if (String(team.competition || '').toLowerCase() === 'pokal') return 'pokal';
+  return db.normalizeSeason(team.season || '').competition;
+}
+
+function hasAnySet(g) {
+  for (let i = 1; i <= 5; i++) {
+    if (Number(g[`set${i}_home`] || 0) > 0 || Number(g[`set${i}_guest`] || 0) > 0) return true;
+  }
+  return false;
+}
+
+function computePlayerMeeting(data, personId, opts = {}) {
+  const match = data.match || [];
+  const part = findParticipation(match, personId);
   if (!part) return null;
-  const score = getScore(data.match, { player_id: part.playerId }, part.side);
-  const cnt = countGames(data.match, personId, part.side);
+  const competition = opts.competition || data.competition || (isPokalMeeting(data) ? 'pokal' : 'league');
+  let score;
+  if (competition === 'pokal') {
+    try {
+      const tie = computePokalTie(match, personId, {
+        side: part.side,
+        tieHome: data.matches_home,
+        tieGuest: data.matches_guest
+      });
+      score = tie ? tie.score : 0;
+    } catch (e) {
+      // A player listed only in an unplayed rubber (all sets 0-0) did not
+      // appear in the tie; do not create a bogus appearance row for them.
+      if (/E == 0/.test(e.message || '')) return null;
+      throw e;
+    }
+  } else {
+    score = getScore(match, { player_id: part.playerId }, part.side);
+  }
+  // Pokal raw data may include unplayed rubbers after the tie was decided;
+  // only played rubbers count toward wins/losses.
+  const countedGames = competition === 'pokal' ? match.filter(hasAnySet) : match;
+  const cnt = countGames(countedGames, personId, part.side);
   const home = part.side === 'home';
   return {
     meetingId: data.meeting_id,
@@ -635,6 +671,7 @@ async function getPlayerSeason(personId, team) {
   const cached = readCache(key, PLAYER_CACHE_MS);
   if (cached) return { ...cached, fromCache: true };
 
+  const competition = competitionOfTeam(team);
   const league = await fetchLeagueGames(team);
   if (!league.games) return { error: league.rateLimited ? 'rate-limited' : 'league-unavailable' };
   const done = league.games.filter(g => g.state === 'done');
@@ -644,7 +681,7 @@ async function getPlayerSeason(personId, team) {
   for (let k = 0; k < done.length; k++) {
     const raw = raws[k] && raws[k].data;
     if (!raw || !Array.isArray(raw.match)) continue;
-    const pm = computePlayerMeeting(raw, personId);
+    const pm = computePlayerMeeting(raw, personId, { competition });
     if (pm) played.push(pm);
   }
   played.sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -917,12 +954,13 @@ async function fillMissingCareer(nuid, clubId, season, getTeams) {
   if (!teams.length) return null;
   let filled = false;
   for (const team of teams) {
+    const competition = competitionOfTeam(team);
     const league = await fetchLeagueGames(team);
     if (!league.games) {
       if (league.rateLimited) return { rateLimited: true };
       continue;
     }
-    try { await db.upsertLeague(String(team.groupId), league.leagueName || '', season, 'league', league.games, team.filter || 'gesamt'); } catch { /* ignore */ }
+    try { await db.upsertLeague(String(team.groupId), league.leagueName || '', season, competition, league.games, team.filter || 'gesamt'); } catch { /* ignore */ }
     const doneIds = league.games.filter(g => g.state === 'done').map(g => String(g.meetingId));
     let existing = new Set();
     try { existing = await db.getExistingRawMeetingIds(doneIds); } catch { /* refetch all */ }
@@ -943,14 +981,14 @@ async function fillMissingCareer(nuid, clubId, season, getTeams) {
           home_name: raw.team_home || g.homeName || '', away_name: raw.team_guest || g.awayName || '',
           team_home_score: raw.matches_home ?? g.homeScore ?? null,
           team_away_score: raw.matches_guest ?? g.awayScore ?? null,
-          season, competition: 'league', raw, frozen: false
+          season, competition, raw, frozen: false
         });
         const persons = distinctPersonIds(raw.match);
         const { match: filledMatch, sources } = await resolveMatchRatings(raw.match, raw.start_date || g.date).catch(() => ({ match: raw.match, sources: {} }));
         const filledRaw = { ...raw, match: filledMatch };
         const rows = [];
         for (const pid of persons) {
-          const pm = computePlayerMeeting(filledRaw, pid);
+          const pm = computePlayerMeeting(filledRaw, pid, { competition });
           if (!pm) continue;
           const src = sources[pid] || {};
           rows.push({
@@ -961,7 +999,7 @@ async function fillMissingCareer(nuid, clubId, season, getTeams) {
             first_name: pm.firstName, last_name: pm.lastName,
             club_id: pm.clubId ? String(pm.clubId) : null, team_name: pm.teamName,
             opponent_name: pm.opponentName, opponent_club: pm.opponentClubId ? String(pm.opponentClubId) : null,
-            date: pm.date, season, competition: 'league',
+            date: pm.date, season, competition,
             ttr_source: src.source || 'none',
             rating_value: src.value ?? null,
             rating_vintage: src.vintage || null

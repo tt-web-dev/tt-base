@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS appearances (
   person_id TEXT NOT NULL,
   meeting_id TEXT NOT NULL,
   side TEXT,
-  player_score INTEGER,
+  player_score DOUBLE PRECISION,
   wins INTEGER NOT NULL DEFAULT 0,
   losses INTEGER NOT NULL DEFAULT 0,
   single_wins INTEGER NOT NULL DEFAULT 0,
@@ -110,6 +110,9 @@ ALTER TABLE appearances ADD COLUMN IF NOT EXISTS ttr_source TEXT NOT NULL DEFAUL
 -- quarter start for Q-TTR) behind each appearance's bonus.
 ALTER TABLE appearances ADD COLUMN IF NOT EXISTS rating_value INTEGER;
 ALTER TABLE appearances ADD COLUMN IF NOT EXISTS rating_vintage TEXT;
+-- Pokal scores are stored unrounded; league scores remain whole numbers.
+-- Idempotent migration for databases created when player_score was INTEGER.
+ALTER TABLE appearances ALTER COLUMN player_score TYPE DOUBLE PRECISION;
 
 -- Official TTR snapshots over time (append-only): every successful profile
 -- fetch records one row, so scoring can use the snapshot nearest the match

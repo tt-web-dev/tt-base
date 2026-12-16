@@ -127,6 +127,19 @@ var teams = [
   {
     "active": false,
     "association": "WTTV",
+    "season": "26--27",
+    "league_slug": "Pokal_2._Bezirksklasse_Erwachsene",
+    "groupId": "523050",
+    "teamId": "3243604",
+    "teamName": "TSV_Bonn_rrh.",
+    "filter": "gesamt",
+    "clubId": "22107",
+    "anzeigeName": "Pokal (26/27)",
+    "competition": "pokal"
+  },
+  {
+    "active": false,
+    "association": "WTTV",
     "season": "25--26",
     "league_slug": "J19-1BL",
     "groupId": "507278",
@@ -142,6 +155,7 @@ const TSV_clubId = "22107"
 
 //^^^^^^^^^^team declaration^^^^^^^^^
 const { Punkte, getDScore, getEScore, getScore } = require('./scoring');
+const { getPokalScore, isPokalMeeting, POKAL_PUNKTE } = require('./scoring-pokal');
 const path = require('path');
 const db = require('./db');
 const mvp = require('./mvp');
@@ -202,7 +216,21 @@ function collectSidePlayers(match, slots) {
   return [...seen.values()]
 }
 
-function getMatchInfo(match, homeClubId, awayClubId) {
+function getMatchInfo(match, homeClubId, awayClubId, opts = {}) {
+  const pokal = !!opts.pokal;
+  const scoreFor = (player, side) => {
+    if (!pokal) return getScore(match, player, side);
+    try {
+      const s = getPokalScore(match, player, side, {
+        tieHome: opts.tieHome,
+        tieGuest: opts.tieGuest
+      });
+      return s === null ? 0 : s;
+    } catch (e) {
+      console.warn('[pokal] score failed:', e.message || e);
+      return 0;
+    }
+  };
   //return array with players (name, score, ttr)
   //don't forget to check if player != undefined before sending
   //call getScore for each existing player
@@ -255,6 +283,7 @@ function getMatchInfo(match, homeClubId, awayClubId) {
   let formatted_home_playerArray = []
   let formatted_away_playerArray = []
   for (var k = 0; k < home_playerArray.length; k++) {
+    const score = scoreFor(home_playerArray[k], "home")
     formatted_home_playerArray.push({
       personId: home_playerArray[k].person_id,
       playerId: home_playerArray[k].player_id,
@@ -263,10 +292,12 @@ function getMatchInfo(match, homeClubId, awayClubId) {
       firstName: home_playerArray[k].firstname,
       lastName: home_playerArray[k].lastname,
       ttr: home_playerArray[k].fed_rank,
-      score: getScore(match, home_playerArray[k], "home")
+      score,
+      ...(pokal ? { displayScore: Math.round(score) } : {})
     })
   }
   for (var l = 0; l < away_playerArray.length; l++) {
+    const score = scoreFor(away_playerArray[l], "away")
     formatted_away_playerArray.push({
       personId: away_playerArray[l].person_id,
       playerId: away_playerArray[l].player_id,
@@ -275,7 +306,8 @@ function getMatchInfo(match, homeClubId, awayClubId) {
       firstName: away_playerArray[l].firstname,
       lastName: away_playerArray[l].lastname,
       ttr: away_playerArray[l].fed_rank,
-      score: getScore(match, away_playerArray[l], "away")
+      score,
+      ...(pokal ? { displayScore: Math.round(score) } : {})
     })
   }
   //get teamscore (all players combined)
@@ -300,18 +332,23 @@ function getMatchInfo(match, homeClubId, awayClubId) {
   
 }
 
-async function getMeetingInfo(data) {
+async function getMeetingInfo(data, competition) {
   //call getMatchInfo
   //return formatted array with everything
   //Rating fill first (stored official TTR <=60d -> fed_rank -> Q-TTR) so the
   //TTR bonuses compute even where myTT ships fed_rank:null. Falls back to
   //raw fed_rank on any error.
+  const comp = competition || (isPokalMeeting(data) ? 'pokal' : 'league');
   let match = data.match;
   try {
     const filled = await resolveMatchRatings(data.match, data.start_date).catch(() => null);
     if (filled && filled.match) match = filled.match;
   } catch { /* fall back to raw fed_rank */ }
-  const matchInfo = getMatchInfo(match, data.team_home_club_nr, data.team_guest_club_nr)
+  const matchInfo = getMatchInfo(match, data.team_home_club_nr, data.team_guest_club_nr, {
+    pokal: comp === 'pokal',
+    tieHome: data.matches_home,
+    tieGuest: data.matches_guest
+  })
   
   const meetingInfo = {
     meetingId: data.meeting_id,
@@ -319,6 +356,7 @@ async function getMeetingInfo(data) {
     date: data.start_date,
     season: data.season_nickname,
     league: data.group_name,
+    competition: comp,
     home_team_name: data.team_home,
     away_team_name: data.team_guest,
     home_clubId: data.team_home_club_nr,
@@ -369,6 +407,7 @@ function deriveMatchdays(activeTeams, schedules) {
   for (const team of activeTeams) {
     const games = (schedules[String(team.groupId)] || {}).schedule || [];
     for (const g of games) {
+      if (!g.homeTeamId || !g.awayTeamId) continue; // skip spielfrei/byes
       if (String(g.homeTeamId) !== String(team.teamId) && String(g.awayTeamId) !== String(team.teamId)) continue;
       out.push({
         date: String(g.date || '').slice(0, 10),
@@ -564,12 +603,14 @@ app.get('/matchdays', async (req, res) => {
     //format the array into frontend-readable-format
     const formattedMeetings = meetings.flatMap(dayObject => {
       const [[dateString, matchesArray]] = Object.entries(dayObject)
-      return matchesArray.map(match => ({
-        date: dateString,
-        meetingId: match.meeting_id,
-        state: getMatchState(match.state, match.team_home_club_id, match.team_away_club_id, match.matches_won, match.matches_lost),
-        oppClubId: getOppClubId(match.team_home_club_id, match.team_away_club_id)
-      }))
+      return matchesArray
+        .filter(match => match.team_home_id && match.team_away_id) // skip spielfrei/byes
+        .map(match => ({
+          date: dateString,
+          meetingId: match.meeting_id,
+          state: getMatchState(match.state, match.team_home_club_id, match.team_away_club_id, match.matches_won, match.matches_lost),
+          oppClubId: getOppClubId(match.team_home_club_id, match.team_away_club_id)
+        }))
     })
 
     // Now send the fully populated array to the frontend
@@ -782,7 +823,7 @@ app.get('/meeting/:id', async (req, res) => {
     if (db.available()) {
       const stored = await db.getMeeting(id).catch(() => null);
       if (stored && stored.raw && (stored.frozen || stored.state === 'done')) {
-        return res.send(await getMeetingInfo(stored.raw));
+        return res.send(await getMeetingInfo(stored.raw, stored.competition));
       }
     }
   } catch { /* fall through to live */ }
@@ -802,7 +843,7 @@ app.get('/meeting/:id', async (req, res) => {
       try {
         if (db.available()) {
           const stored = await db.getMeeting(id).catch(() => null);
-          if (stored && stored.raw) return res.send(await getMeetingInfo(stored.raw));
+          if (stored && stored.raw) return res.send(await getMeetingInfo(stored.raw, stored.competition));
           if (stored && (stored.home_name || stored.away_name || stored.date)) {
             return res.send(await getScheduledInfo(stored));
           }
@@ -810,7 +851,9 @@ app.get('/meeting/:id', async (req, res) => {
       } catch { /* ignore */ }
       return res.status(404).send({ error: 'Noch keine Daten für dieses Spiel.' });
     }
-    const info = await getMeetingInfo(body.data);
+    const normSeason = db.normalizeSeason(body.data.season_nickname || '');
+    const competition = normSeason.competition === 'pokal' || isPokalMeeting(body.data) ? 'pokal' : 'league';
+    const info = await getMeetingInfo(body.data, competition);
     // First-open store (raw only). Never fail the response on store errors.
     // Q-TTR background fill only makes sense with actual match data present.
     try {
@@ -827,8 +870,8 @@ app.get('/meeting/:id', async (req, res) => {
           away_name: d.team_guest || '',
           team_home_score: d.matches_home ?? null,
           team_away_score: d.matches_guest ?? null,
-          season: d.season_nickname || '',
-          competition: 'league',
+          season: normSeason.season || d.season_nickname || '',
+          competition,
           raw: d,
           frozen: false
         });
@@ -851,7 +894,7 @@ app.get('/meeting/:id', async (req, res) => {
         const stored = await db.getMeeting(id).catch(() => null);
         if (stored && stored.raw) {
           console.log(`Serving stale meeting ${id} from Supabase.`);
-          return res.send(await getMeetingInfo(stored.raw));
+          return res.send(await getMeetingInfo(stored.raw, stored.competition));
         }
         if (stored && (stored.home_name || stored.away_name || stored.date)) {
           console.log(`Serving scheduled meeting ${id} from Supabase.`);
@@ -867,6 +910,11 @@ app.get('/meeting/:id', async (req, res) => {
 //send Punktetabelle to frontend
 app.get('/punkte', (req, res) => {
   res.send(Punkte)
+})
+
+//send Pokal-Punktetabelle to frontend
+app.get('/pokal-punkte', (req, res) => {
+  res.send(POKAL_PUNKTE)
 })
 
 // ---------- weekly MVP (badge only, no scoring impact) ----------
@@ -1124,7 +1172,13 @@ app.get('/mvp/highscore', async (req, res) => {
       if (!p) return null;
       const rep = mvp.enrichRow(bestMeeting(p.rows), allGroups);
       if (!rep) return null;
-      return { ...rep, games: p.games, total: p.total, avg: Math.round(p.avg), ...extra };
+      return {
+        ...rep,
+        games: p.games,
+        total: Math.round(p.total),
+        avg: Math.round(p.avg),
+        ...extra
+      };
     };
     res.send({
       season,

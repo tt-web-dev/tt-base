@@ -4,7 +4,8 @@
     "warm": "node warm.js",
     "warm-qttr": "node qttr-refresh.js",
     "mvp": "node mvp-refresh.js",
-    "rescore": "node rescore.js"
+    "rescore": "node rescore.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.0.0",

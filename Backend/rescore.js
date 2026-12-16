@@ -65,14 +65,14 @@ async function main() {
       const persons = distinctPersons(filledMatch);
       if (!persons.length) { meetingsSkipped++; continue; }
       const batch = [];
+      const competition = m.competition || 'league';
       for (const pid of persons) {
-        const pm = computePlayerMeeting(filledRaw, pid);
+        const pm = computePlayerMeeting(filledRaw, pid, { competition });
         if (!pm) continue;
         const key = `${pid}|${m.meeting_id}`;
         const prev = curScore.get(key);
         // Preserve the meeting's season/competition as warm.js does (not pm.season).
         const season = m.season || pm.season || '';
-        const competition = m.competition || 'league';
         const src = sources[pid] || {};
         batch.push({
           person_id: pid, meeting_id: String(m.meeting_id), side: pm.side,

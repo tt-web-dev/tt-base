@@ -256,7 +256,7 @@ async function main() {
         const filledRaw = { ...raw, match: filledMatch };
         const rows2 = [];
         for (const personId of distinctPersons(filledMatch)) {
-          const pm = computePlayerMeeting(filledRaw, personId);
+          const pm = computePlayerMeeting(filledRaw, personId, { competition });
           if (!pm) continue;
           progress.players.add(personId);
           const src = sources[personId] || {};

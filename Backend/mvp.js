@@ -115,7 +115,7 @@ function enrichRow(row, meetingGroups) {
     opponentName: row.opponent_name || '',
     date: row.date || null,
     season: row.season || '',
-    playerScore: row.player_score ?? 0,
+    playerScore: Math.round(Number(row.player_score ?? 0) || 0),
     wins: row.wins || 0,
     losses: row.losses || 0
   };

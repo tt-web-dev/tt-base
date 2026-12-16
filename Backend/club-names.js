@@ -17,6 +17,7 @@ const CLUB_NAMES = {
   '22625': 'HSG Siebengebirge-Thomasberg',
   '22626': 'TTG Niederkassel',
   '22631': 'TTC DJK Hennef',
+  '22632': 'TuS Meindorf',
   '22633': 'ASV St. Augustin',
   '22108': 'TuS Oberkassel',
   '22516': 'TTV Euskirchen',

@@ -302,12 +302,13 @@ async function getCareer(personId, season, includePokal = true) {
   if (error || !data || !data.length) return null;
   const rows = [...data].sort((a, b) => new Date(a.date) - new Date(b.date));
   const total = rows.reduce((s, r) => s + (r.player_score || 0), 0);
+  const avgRaw = total / rows.length;
   return {
     personId: String(personId),
     season: String(season),
     matchesPlayed: rows.length,
     total,
-    avg: Math.round(total / rows.length),
+    avg: Math.round(avgRaw),
     best: Math.max(...rows.map(r => r.player_score || 0)),
     siege: rows.reduce((s, r) => s + (r.wins || 0), 0),
     niederlagen: rows.reduce((s, r) => s + (r.losses || 0), 0),
