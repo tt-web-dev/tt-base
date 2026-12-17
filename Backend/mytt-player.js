@@ -524,19 +524,24 @@ function normalizeLeagueMeetings(rawMeetings, headInfos) {
   return rawMeetings.flatMap(dayObject => {
     const [[, matchesArray]] = Object.entries(dayObject);
     if (!Array.isArray(matchesArray)) return [];
-    return matchesArray.map(m => ({
-      meetingId: m.meeting_id,
-      date: m.date,
-      state: m.state === 'done' ? 'done' : 'scheduled',
-      homeName: m.team_home,
-      awayName: m.team_away,
-      homeTeamId: m.team_home_id,
-      awayTeamId: m.team_away_id,
-      homeClubId: m.team_home_club_id,
-      awayClubId: m.team_away_club_id,
-      homeScore: m.matches_won,
-      awayScore: m.matches_lost
-    }));
+    return matchesArray
+      .filter(m => m.team_home_id && m.team_away_id &&
+        !/spielfrei/i.test(String(m.team_home || '')) &&
+        !/spielfrei/i.test(String(m.team_away || '')))
+      .map(m => ({
+        meetingId: m.meeting_id,
+        date: m.date,
+        state: m.state === 'done' ? 'done' : 'scheduled',
+        homeName: m.team_home,
+        awayName: m.team_away,
+        homeTeamId: m.team_home_id,
+        awayTeamId: m.team_away_id,
+        homeClubId: m.team_home_club_id,
+        awayClubId: m.team_away_club_id,
+        homeScore: m.matches_won,
+        awayScore: m.matches_lost,
+        roundName: m.round_name || ''
+      }));
   }).sort((a, b) => new Date(a.date) - new Date(b.date));
 }
 

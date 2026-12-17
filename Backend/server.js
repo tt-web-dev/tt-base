@@ -156,6 +156,7 @@ const TSV_clubId = "22107"
 //^^^^^^^^^^team declaration^^^^^^^^^
 const { Punkte, getDScore, getEScore, getScore } = require('./scoring');
 const { getPokalScore, isPokalMeeting, POKAL_PUNKTE } = require('./scoring-pokal');
+const { pokalRoundLabel } = require('./pokal-rounds');
 const path = require('path');
 const db = require('./db');
 const mvp = require('./mvp');
@@ -201,6 +202,34 @@ function getMatchState(state, homeClubId, awayClubId, matches_won, matches_lost)
   }
   else{
     return "scheduled"
+  }
+}
+
+function isPokalTeam(team) {
+  return String((team && team.competition) || '').toLowerCase() === 'pokal';
+}
+
+// A "spielfrei" row has no opponent. Stored schedules normally expose this as
+// missing team ids; the name check also catches older payload shapes.
+function isByeGame(game) {
+  if (!game) return true;
+  if (!game.homeTeamId || !game.awayTeamId) return true;
+  return /spielfrei/i.test(String(game.homeName || '')) ||
+    /spielfrei/i.test(String(game.awayName || ''));
+}
+
+// Stage label for a Pokal meeting, looked up from the stored league schedule
+// (myTT's meeting payload has round_type but not round_name).
+async function storedPokalRoundName(groupId, meetingId) {
+  if (!groupId || meetingId == null || !db.available()) return '';
+  try {
+    const league = await db.getLeague(String(groupId), 'gesamt');
+    const game = (league && league.schedule || []).find(
+      g => String(g.meetingId) === String(meetingId)
+    );
+    return (game && game.roundName) || '';
+  } catch {
+    return '';
   }
 }
 
@@ -349,6 +378,11 @@ async function getMeetingInfo(data, competition) {
     tieHome: data.matches_home,
     tieGuest: data.matches_guest
   })
+
+  let roundName = '';
+  if (comp === 'pokal') {
+    roundName = data.round_name || await storedPokalRoundName(data.group_id, data.meeting_id);
+  }
   
   const meetingInfo = {
     meetingId: data.meeting_id,
@@ -357,6 +391,8 @@ async function getMeetingInfo(data, competition) {
     season: data.season_nickname,
     league: data.group_name,
     competition: comp,
+    roundName,
+    stage: pokalRoundLabel(roundName),
     home_team_name: data.team_home,
     away_team_name: data.team_guest,
     home_clubId: data.team_home_club_nr,
@@ -379,10 +415,17 @@ async function getMeetingInfo(data, competition) {
 // right after (or before) they happen instead of waiting for the nightly warm.
 async function getScheduledInfo(stored) {
   let leagueName = '';
+  let roundName = '';
   try {
     if (stored && stored.group_id && db.available()) {
       const lg = await db.getLeague(stored.group_id, 'gesamt').catch(() => null);
       if (lg && lg.league_name) leagueName = lg.league_name;
+      if (lg && String(stored.competition || '').toLowerCase() === 'pokal') {
+        const game = (lg.schedule || []).find(
+          g => String(g.meetingId) === String(stored.meeting_id)
+        );
+        roundName = (game && game.roundName) || '';
+      }
     }
   } catch { /* ignore */ }
   return {
@@ -390,6 +433,9 @@ async function getScheduledInfo(stored) {
     meetingId: stored ? stored.meeting_id : null,
     date: stored ? stored.date : null,
     league: leagueName,
+    competition: stored ? (stored.competition || 'league') : 'league',
+    roundName,
+    stage: pokalRoundLabel(roundName),
     home_team_name: stored ? (stored.home_name || '') : '',
     away_team_name: stored ? (stored.away_name || '') : '',
     home_clubId: stored ? stored.home_club : null,
@@ -407,7 +453,7 @@ function deriveMatchdays(activeTeams, schedules) {
   for (const team of activeTeams) {
     const games = (schedules[String(team.groupId)] || {}).schedule || [];
     for (const g of games) {
-      if (!g.homeTeamId || !g.awayTeamId) continue; // skip spielfrei/byes
+      if (isByeGame(g)) continue; // skip spielfrei/byes
       if (String(g.homeTeamId) !== String(team.teamId) && String(g.awayTeamId) !== String(team.teamId)) continue;
       out.push({
         date: String(g.date || '').slice(0, 10),
@@ -425,7 +471,7 @@ function gamesToDateGroups(games) {
   const byDate = new Map();
   for (const g of games || []) {
     const day = String(g.date || '').slice(0, 10);
-    if (!day || g.meetingId == null) continue;
+    if (!day || g.meetingId == null || isByeGame(g)) continue;
     if (!byDate.has(day)) byDate.set(day, []);
     byDate.get(day).push({
       meetingId: g.meetingId,
@@ -439,7 +485,8 @@ function gamesToDateGroups(games) {
       awayClubId: g.awayClubId,
       homeScore: g.homeScore,
       awayScore: g.awayScore,
-      leagueName: g.leagueName || ''
+      leagueName: g.leagueName || '',
+      roundName: g.roundName || ''
     });
   }
   return [...byDate.entries()]
@@ -479,6 +526,57 @@ function clusterDateGroups(dateGroups) {
   return matchdays;
 }
 
+// Pokal is a knockout bracket, so its Liga view is grouped by tournament
+// stage rather than by date-clustered Spieltage. The raw roundName stays on
+// each game; `stage` is the display label (e.g. 2. Runde -> Achtelfinale).
+function groupPokalStages(dateGroups) {
+  const hasRoundNames = dateGroups.some(group =>
+    (group.games || []).some(game => String(game.roundName || '').trim())
+  );
+  // Old stored schedules (before roundName was persisted) keep the previous
+  // Spieltag view until the next warm refreshes the league.
+  if (!hasRoundNames) return clusterDateGroups(dateGroups);
+
+  const stages = new Map();
+  for (const group of dateGroups) {
+    for (const game of group.games || []) {
+      if (isByeGame(game)) continue;
+      const roundName = String(game.roundName || '').trim() || 'Pokalrunde';
+      if (!stages.has(roundName)) stages.set(roundName, { roundName, dateMap: new Map() });
+      const stage = stages.get(roundName);
+      if (!stage.dateMap.has(group.date)) stage.dateMap.set(group.date, []);
+      stage.dateMap.get(group.date).push(game);
+    }
+  }
+
+  const roundNumber = name => {
+    const m = String(name || '').match(/^(\d+)\.\s*Runde$/i);
+    return m ? Number(m[1]) : null;
+  };
+  const firstDate = stage => {
+    const dates = [...stage.dateMap.keys()].sort();
+    return dates.length ? new Date(dates[0] + 'T12:00:00').getTime() : 0;
+  };
+  const ordered = [...stages.values()].sort((a, b) => {
+    const na = roundNumber(a.roundName);
+    const nb = roundNumber(b.roundName);
+    if (na != null && nb != null && na !== nb) return na - nb;
+    return firstDate(a) - firstDate(b);
+  });
+
+  return ordered.map((stage, index) => ({
+    spieltag: index + 1,
+    roundName: stage.roundName,
+    stage: pokalRoundLabel(stage.roundName),
+    dateGroups: [...stage.dateMap.entries()]
+      .map(([date, games]) => ({
+        date,
+        games: games.sort((a, b) => new Date(a.date) - new Date(b.date))
+      }))
+      .sort((a, b) => new Date(a.date) - new Date(b.date))
+  }));
+}
+
 function ligaPayload(team, matchdays, leagueName, shortName) {
   return {
     groupId: team.groupId,
@@ -486,6 +584,7 @@ function ligaPayload(team, matchdays, leagueName, shortName) {
     league_slug: team.league_slug,
     league_name: leagueName || '',
     league_short_name: shortName || '',
+    competition: isPokalTeam(team) ? 'pokal' : 'league',
     matchdays
   };
 }
@@ -656,8 +755,8 @@ app.get('/liga', async (req, res) => {
       const stored = await db.getLeague(groupId, 'gesamt').catch(() => null);
       if (stored && stored.schedule && (Date.now() - (stored.updated_at || 0) < SCHEDULE_TTL_MS)) {
         const dateGroups = gamesToDateGroups(stored.schedule);
-        const matchdays = clusterDateGroups(dateGroups);
-        console.log(`Serving liga ${groupId} from Supabase: ${matchdays.length} Spieltage.`);
+        const matchdays = isPokalTeam(team) ? groupPokalStages(dateGroups) : clusterDateGroups(dateGroups);
+        console.log(`Serving liga ${groupId} from Supabase: ${matchdays.length} ${isPokalTeam(team) ? 'Pokalrunden' : 'Spieltage'}.`);
         return res.send(ligaPayload(team, matchdays, stored.league_name, dateGroups[0]?.games[0]?.leagueName || stored.league_name));
       }
     }
@@ -703,19 +802,20 @@ app.get('/liga', async (req, res) => {
         awayClubId: match.team_away_club_id,
         homeScore: match.matches_won,
         awayScore: match.matches_lost,
-        leagueName: match.league_name || headInfos.league_name || ''
-      }))
+        leagueName: match.league_name || headInfos.league_name || '',
+        roundName: match.round_name || ''
+      })).filter(game => !isByeGame(game))
       games.sort((a, b) => new Date(a.date) - new Date(b.date))
-      return [{ date: dateString, games }]
+      return games.length ? [{ date: dateString, games }] : []
     }).sort((a, b) => new Date(a.date) - new Date(b.date))
 
     //expected games per Spieltag = distinct teams / 2 (adult leagues play
     //on scattered weekdays, so a pure date-gap rule would lump many rounds)
     //See clusterDateGroups() above; postponed games stay in the short round
     //instead of stealing games from the next round.
-    const matchdays = clusterDateGroups(dateGroups)
+    const matchdays = isPokalTeam(team) ? groupPokalStages(dateGroups) : clusterDateGroups(dateGroups)
 
-    console.log(`Sending liga ${team.groupId} (${headInfos.league_name || team.league_slug}): ${matchdays.length} Spieltage, ${dateGroups.length} dates.`)
+    console.log(`Sending liga ${team.groupId} (${headInfos.league_name || team.league_slug}): ${matchdays.length} ${isPokalTeam(team) ? 'Pokalrunden' : 'Spieltage'}, ${dateGroups.length} dates.`)
     res.send(ligaPayload(team, matchdays, headInfos.league_name, dateGroups[0]?.games[0]?.leagueName))
   } catch (error) {
     // Silent stale fallback: last stored schedule, any age. Never 429 here.
@@ -724,7 +824,7 @@ app.get('/liga', async (req, res) => {
         const stored = await db.getLeague(groupId, 'gesamt').catch(() => null);
         if (stored && stored.schedule) {
           const dateGroups = gamesToDateGroups(stored.schedule);
-          const matchdays = clusterDateGroups(dateGroups);
+          const matchdays = isPokalTeam(team) ? groupPokalStages(dateGroups) : clusterDateGroups(dateGroups);
           console.log(`Serving stale liga ${groupId} from Supabase.`);
           return res.send(ligaPayload(team, matchdays, stored.league_name, stored.league_name));
         }

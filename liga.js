@@ -150,7 +150,7 @@ function renderMatchdays() {
 
         const title = document.createElement('h2')
         title.className = 'spieltag-title'
-        title.textContent = `SPIELTAG ${day.spieltag}`
+        title.textContent = day.stage || `SPIELTAG ${day.spieltag}`
         card.appendChild(title)
 
         for (const group of day.dateGroups) {

@@ -17,6 +17,7 @@ export function meetingModal(meetingInfo) {
 
     const dateElement = meetingElement.querySelector('[data="meeting-modal-date"]')
     const leagueNameElement = meetingElement.querySelector('[data="meeting-modal-leaguename"]')
+    const stageElement = meetingElement.querySelector('[data="meeting-modal-stage"]')
     const homeTeamElement = meetingElement.querySelector('[data="meeting-modal-team-home"]')
     const awayTeamElement = meetingElement.querySelector('[data="meeting-modal-team-away"]')
     const homeLogoElement = meetingElement.querySelector('[data="meeting-modal-logo-home"]')
@@ -39,6 +40,10 @@ export function meetingModal(meetingInfo) {
 
     dateElement.textContent = formatDate(meetingInfo.date)
     leagueNameElement.textContent = meetingInfo.league
+    if (stageElement) {
+        stageElement.textContent = meetingInfo.stage || ''
+        stageElement.style.display = meetingInfo.stage ? '' : 'none'
+    }
     homeTeamElement.textContent = meetingInfo.home_team_name
     awayTeamElement.textContent = meetingInfo.away_team_name
     homeLogoElement.src = `/logos/${meetingInfo.home_clubId}.png`
@@ -143,6 +148,7 @@ function renderScheduledMeeting(info) {
 
     const dateElement = meetingElement.querySelector('[data="meeting-modal-date"]')
     const leagueNameElement = meetingElement.querySelector('[data="meeting-modal-leaguename"]')
+    const stageElement = meetingElement.querySelector('[data="meeting-modal-stage"]')
     const homeTeamElement = meetingElement.querySelector('[data="meeting-modal-team-home"]')
     const awayTeamElement = meetingElement.querySelector('[data="meeting-modal-team-away"]')
     const homeLogoElement = meetingElement.querySelector('[data="meeting-modal-logo-home"]')
@@ -151,6 +157,10 @@ function renderScheduledMeeting(info) {
 
     dateElement.textContent = formatDay(info.date)
     leagueNameElement.textContent = info.league || ''
+    if (stageElement) {
+        stageElement.textContent = info.stage || ''
+        stageElement.style.display = info.stage ? '' : 'none'
+    }
     homeTeamElement.textContent = info.home_team_name || '—'
     awayTeamElement.textContent = info.away_team_name || '—'
     setLogoOrFallback(homeLogoElement, info.home_clubId)
