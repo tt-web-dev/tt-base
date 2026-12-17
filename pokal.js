@@ -588,6 +588,9 @@ function applyBracketLayout({ animate = true } = {}) {
     for (let i = layout.activeIndex; i < bracket.stages.length; i++) {
         height = Math.max(height, layout.stageHeights[i]);
     }
+    // Leave room for the bottom card border/shadow so the scroller does not
+    // clip it when the bracket shrinks to its compact height.
+    height += 8;
     columnsEl.style.height = `${height}px`;
 
     if (!shouldAnimate) {
