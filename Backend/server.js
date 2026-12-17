@@ -157,6 +157,7 @@ const TSV_clubId = "22107"
 const { Punkte, getDScore, getEScore, getScore } = require('./scoring');
 const { getPokalScore, isPokalMeeting, POKAL_PUNKTE } = require('./scoring-pokal');
 const { pokalRoundLabel } = require('./pokal-rounds');
+const { computePokalStatus } = require('./pokal-status');
 const path = require('path');
 const db = require('./db');
 const mvp = require('./mvp');
@@ -167,7 +168,9 @@ const { clubNameFor } = require('./club-names');
 // Everything else falls back to stored data silently on failure.
 const SCHEDULE_TTL_MS = 24 * 3600 * 1000;
 const TABLE_TTL_MS = 15 * 60 * 1000;
+const POKAL_STATUS_TTL_MS = 60 * 1000;
 const tableCacheMem = new Map();
+const pokalStatusCache = { at: 0, data: null };
 //----------general functions--------
 function filterActive(array) {
   let newArray = []
@@ -626,8 +629,66 @@ app.get('/health', async (req, res) => {
   res.send(out);
 });
 
+async function loadPokalScheduleGames(team) {
+  if (db.available()) {
+    const stored = await db.getLeague(String(team.groupId), 'gesamt').catch(() => null);
+    if (stored && Array.isArray(stored.schedule) && stored.schedule.length) {
+      return stored.schedule;
+    }
+  }
+  try {
+    const live = await fetchLeagueGames(team);
+    return Array.isArray(live.games) ? live.games : [];
+  } catch {
+    return [];
+  }
+}
+
+// Whether the Pokal nav entry should be available: from the first scheduled
+// match until 7 days after the final was completed.
+app.get('/pokal-status', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const now = Date.now();
+  if (pokalStatusCache.data && now - pokalStatusCache.at < POKAL_STATUS_TTL_MS) {
+    return res.send(pokalStatusCache.data);
+  }
+
+  try {
+    const pokalTeams = teams.filter(isPokalTeam);
+    let chosen = null;
+    for (const team of pokalTeams) {
+      const games = await loadPokalScheduleGames(team);
+      const status = computePokalStatus(games, now);
+      const payload = { ...status, groupId: String(team.groupId) };
+      if (status.running) {
+        chosen = payload;
+        break;
+      }
+      if (!chosen) chosen = payload;
+    }
+    const payload = chosen || {
+      running: false,
+      firstMatchAt: null,
+      finalCompletedAt: null,
+      hideAfter: null
+    };
+    pokalStatusCache.at = now;
+    pokalStatusCache.data = payload;
+    res.send(payload);
+  } catch (error) {
+    console.error('[pokal-status] failed:', error.message || error);
+    if (pokalStatusCache.data) return res.send(pokalStatusCache.data);
+    res.send({
+      running: false,
+      firstMatchAt: null,
+      finalCompletedAt: null,
+      hideAfter: null
+    });
+  }
+});
+
 //myTT player view (TTR profile + season aggregation for EVERY league player)
-const { registerPlayerRoutes, resolveMatchRatings, distinctPersonIds, fillQttrsBackground } = require('./mytt-player');
+const { registerPlayerRoutes, resolveMatchRatings, distinctPersonIds, fillQttrsBackground, fetchLeagueGames } = require('./mytt-player');
 registerPlayerRoutes(app, () => teams);
 
 const PORT = process.env.PORT || 3000

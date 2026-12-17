@@ -1,0 +1,488 @@
+/* Pokal bracket — tree view with mobile-first two-stage snap scrolling. */
+
+.pokal-page {
+    --pk-card-h: 6.75rem;
+    --pk-gap: .9rem;
+    --pk-inset: .62rem;
+    --pk-col-w: calc((100vw - 2em) / 2);
+    --pk-visible: 2;
+}
+
+.pokal-main {
+    width: 100%;
+    padding: .25rem 0 2rem;
+}
+
+.pokal-heading {
+    width: min(1000px, 100%);
+    margin: 0 auto .7rem;
+    text-align: center;
+}
+
+.pokal-heading h1 {
+    font-size: clamp(1.9rem, 6vw, 2.7rem);
+    line-height: 1.1;
+    letter-spacing: .04em;
+    color: var(--White);
+}
+
+.pokal-heading p {
+    margin-top: .3rem;
+    color: var(--Light-Grey);
+    font-family: KB_Volksans-Regular;
+    font-size: .85rem;
+    letter-spacing: .04em;
+}
+
+.pokal-heading p:empty {
+    display: none;
+}
+
+.pokal-status {
+    width: min(1000px, 100%);
+    margin: 0 auto;
+    padding: 1rem;
+    text-align: center;
+    color: var(--Light-Grey);
+}
+
+.pokal-shell[hidden] {
+    display: none;
+}
+
+.pokal-nav {
+    display: none;
+    justify-content: flex-end;
+    gap: .4rem;
+    margin-bottom: .55rem;
+}
+
+.pokal-nav-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.15rem;
+    height: 2.15rem;
+    border: 1px solid var(--Dark-Grey);
+    border-radius: .7rem;
+    background-color: #1b1b1e;
+    color: var(--White);
+    font-size: .95rem;
+    cursor: pointer;
+    transition: border-color .2s ease, background-color .2s ease, opacity .2s ease;
+}
+
+.pokal-nav-btn:hover:not(:disabled) {
+    border-color: var(--Grey);
+    background-color: #25262a;
+}
+
+.pokal-nav-btn:focus-visible {
+    outline: 2px solid var(--White);
+    outline-offset: 2px;
+}
+
+.pokal-nav-btn:disabled {
+    opacity: .32;
+    cursor: default;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .pokal-nav {
+        display: flex;
+    }
+}
+
+.pokal-scroller {
+    position: relative;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    scroll-behavior: smooth;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y;
+    scrollbar-width: none;
+    outline: none;
+}
+
+.pokal-scroller::-webkit-scrollbar {
+    display: none;
+}
+
+.pokal-track {
+    display: flex;
+    flex-direction: column;
+    width: max-content;
+}
+
+.pokal-headers {
+    display: flex;
+    margin-bottom: 1.1rem;
+    padding: .3rem;
+    background-color: #1b1b1e;
+    border: 1px solid var(--Dark-Grey);
+    border-radius: 1.15rem;
+}
+
+.pokal-stage-tab {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    padding: .58rem .35rem;
+    border: none;
+    border-radius: .95rem;
+    background: transparent;
+    color: var(--White);
+    font-family: KB_Volksans-Bold;
+    font-size: clamp(1rem, 3.6vw, 1.35rem);
+    font-weight: normal;
+    line-height: 1.25;
+    letter-spacing: .01em;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    transition: background-color .25s ease, color .25s ease;
+}
+
+.pokal-stage-tab:hover {
+    color: var(--White);
+}
+
+.pokal-stage-tab.is-active {
+    background-color: var(--Dark-Grey);
+}
+
+.pokal-stage-tab:focus-visible {
+    outline: 2px solid var(--White);
+    outline-offset: -2px;
+}
+
+.pokal-columns {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    height: 0;
+    transition: height .5s cubic-bezier(.22, 1, .36, 1);
+}
+
+.pokal-stage {
+    position: relative;
+    z-index: 1;
+    flex: 0 0 var(--pk-col-w);
+    width: var(--pk-col-w);
+    height: 100%;
+    padding: 0 var(--pk-inset);
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+}
+
+.pokal-card-slot {
+    position: absolute;
+    top: 0;
+    left: var(--pk-inset);
+    right: var(--pk-inset);
+    z-index: 1;
+    transform: translateY(-50%);
+    transition: top .5s cubic-bezier(.22, 1, .36, 1);
+}
+
+.pokal-scroller.pk-no-motion .pokal-columns,
+.pokal-scroller.pk-no-motion .pokal-card-slot {
+    transition: none;
+}
+
+.pokal-scroller.pk-layout-animating .pokal-connector {
+    transition: none;
+}
+
+.pokal-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: stretch;
+    width: 100%;
+    height: var(--pk-card-h);
+    margin: 0;
+    padding: .32rem .65rem .32rem .48rem;
+    border: 1px solid #2d2e32;
+    border-radius: 1rem;
+    background-color: #1b1b1e;
+    color: var(--White);
+    font-family: KB_Volksans-Regular;
+    text-align: left;
+    box-shadow: 0 .25rem .8rem rgba(0, 0, 0, .16);
+    transition: border-color .2s ease, background-color .2s ease;
+}
+
+button.pokal-card {
+    cursor: pointer;
+}
+
+button.pokal-card:hover {
+    border-color: var(--Grey);
+    background-color: #1f2023;
+}
+
+button.pokal-card:active {
+    background-color: #222327;
+}
+
+button.pokal-card:focus-visible {
+    outline: 2px solid var(--White);
+    outline-offset: -2px;
+}
+
+.pokal-card.is-own {
+    border-color: var(--Dark-Grey);
+}
+
+.pokal-card.is-placeholder {
+    border-style: dashed;
+    border-color: #34363a;
+    background-color: rgba(27, 27, 30, .65);
+    color: var(--Light-Grey);
+    cursor: default;
+}
+
+.pokal-card-slot .pokal-card {
+    opacity: 0;
+    transform: translateY(9px) scale(.985);
+    transition:
+        opacity .34s ease,
+        transform .46s cubic-bezier(.22, 1, .36, 1),
+        border-color .2s ease,
+        background-color .2s ease;
+    transition-delay: calc(var(--card-i, 0) * 28ms), calc(var(--card-i, 0) * 28ms), 0ms, 0ms;
+}
+
+.pokal-stage.is-visible .pokal-card-slot .pokal-card {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+}
+
+.pokal-card-rows {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-around;
+    min-width: 0;
+    height: 100%;
+}
+
+.pokal-team-row {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    min-width: 0;
+    height: 50%;
+}
+
+.pokal-team-logo {
+    flex: 0 0 auto;
+    width: 2.05rem;
+    height: 2.05rem;
+    object-fit: contain;
+}
+
+.pokal-card.is-placeholder .pokal-team-logo {
+    opacity: .28;
+}
+
+.pokal-team-name {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    font-size: .82rem;
+    line-height: 1.12;
+    letter-spacing: .015em;
+}
+
+.pokal-card-side {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-around;
+    align-items: flex-end;
+    min-width: 1.35rem;
+    height: 100%;
+    padding-left: .35rem;
+}
+
+.pokal-score {
+    font-family: KB_Pitch-Still;
+    font-size: 1.65rem;
+    line-height: 1;
+    letter-spacing: .02em;
+    white-space: nowrap;
+}
+
+.pokal-card.is-placeholder .pokal-score {
+    color: var(--Grey);
+    font-size: 1.1rem;
+}
+
+.pokal-when {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: center;
+    gap: .08rem;
+    color: var(--Light-Grey);
+    font-family: KB_Volksans-Bold;
+    font-size: .65rem;
+    line-height: 1.15;
+    white-space: nowrap;
+    text-align: right;
+}
+
+.pokal-when strong {
+    color: var(--White);
+    font-size: .78rem;
+    font-weight: normal;
+}
+
+.pokal-connectors {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.pokal-connector {
+    fill: none;
+    stroke: #55595d;
+    stroke-width: 6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: var(--len, 0);
+    stroke-dashoffset: var(--len, 0);
+    transition: stroke-dashoffset .7s cubic-bezier(.22, 1, .36, 1);
+}
+
+.pokal-connector.is-visible {
+    stroke-dashoffset: 0;
+}
+
+@media (min-width: 720px) {
+    .pokal-page {
+        --pk-card-h: 7.4rem;
+        --pk-gap: 1.05rem;
+        --pk-inset: .9rem;
+        --pk-visible: 3;
+    }
+
+    .pokal-team-logo {
+        width: 2.4rem;
+        height: 2.4rem;
+    }
+
+    .pokal-team-name {
+        font-size: .9rem;
+    }
+
+    .pokal-score {
+        font-size: 1.9rem;
+    }
+
+    .pokal-stage-tab {
+        padding: .65rem .5rem;
+    }
+}
+
+@media (min-width: 1080px) {
+    .pokal-page {
+        --pk-visible: 4;
+        --pk-card-h: 7.8rem;
+        --pk-gap: 1.15rem;
+        --pk-inset: 1rem;
+    }
+
+    .pokal-headers {
+        margin-bottom: 1.3rem;
+        padding: .35rem;
+    }
+
+    .pokal-team-logo {
+        width: 2.6rem;
+        height: 2.6rem;
+    }
+}
+
+@media (max-width: 719px) {
+    .pokal-page {
+        --pk-card-h: 6.5rem;
+        --pk-gap: .85rem;
+        --pk-inset: .55rem;
+    }
+
+    .pokal-card {
+        padding: .28rem .45rem .28rem .36rem;
+        border-radius: .92rem;
+    }
+
+    .pokal-team-row {
+        gap: .3rem;
+    }
+
+    .pokal-team-logo {
+        width: 1.75rem;
+        height: 1.75rem;
+    }
+
+    .pokal-team-name {
+        display: -webkit-box;
+        overflow: hidden;
+        white-space: normal;
+        word-break: break-word;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        font-size: .78rem;
+        line-height: 1.08;
+    }
+
+    .pokal-card-side {
+        min-width: 1.05rem;
+        padding-left: .2rem;
+    }
+
+    .pokal-score {
+        font-size: 1.45rem;
+    }
+
+    .pokal-when {
+        font-size: .58rem;
+    }
+
+    .pokal-when strong {
+        font-size: .68rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pokal-scroller {
+        scroll-behavior: auto;
+    }
+
+    .pokal-card-slot,
+    .pokal-columns,
+    .pokal-card-slot .pokal-card,
+    .pokal-connector,
+    .pokal-stage-tab {
+        transition: none;
+    }
+
+    .pokal-card-slot .pokal-card {
+        opacity: 1;
+        transform: none;
+    }
+
+    .pokal-connector {
+        stroke-dashoffset: 0;
+    }
+}

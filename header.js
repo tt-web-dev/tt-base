@@ -82,4 +82,26 @@
     // classic (non-deferred) script may run before body exists — retry once on load
     window.addEventListener('load', measure);
     measure();
+
+    function updatePokalNav() {
+        var items = document.querySelectorAll('[data-pokal-nav]');
+        if (!items.length) return;
+        var api = String(window.TT_API_BASE || '').replace(/\/+$/, '');
+        fetch(api + '/pokal-status', { cache: 'no-store' })
+            .then(function (response) {
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                return response.json();
+            })
+            .then(function (data) {
+                var running = !!(data && data.running);
+                items.forEach(function (item) {
+                    item.hidden = !running;
+                });
+            })
+            .catch(function () {
+                // Keep the Pokal nav hidden if its status cannot be checked.
+            });
+    }
+
+    updatePokalNav();
 })();

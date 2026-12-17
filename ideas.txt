@@ -1,9 +1,7 @@
 Ideas:
 
 !fixes
--pokal teams logos
 -implement logo into site (loading icon?)
--avg-mvp has to have at least 2 matches
 -add 11-3 to dominance bonus? (don't forget to change also in Punktetabelle)
 
 !features
